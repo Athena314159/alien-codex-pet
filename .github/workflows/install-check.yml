@@ -1,0 +1,49 @@
+name: Installer checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export CODEX_HOME="$RUNNER_TEMP/alien pet test"
+          sh ./install-macos.sh
+          sh ./install-macos.sh
+          cmp alien-codex-pet/pet.json "$CODEX_HOME/pets/alien-codex-pet/pet.json"
+          cmp alien-codex-pet/spritesheet.png "$CODEX_HOME/pets/alien-codex-pet/spritesheet.png"
+          echo 'old version' > "$CODEX_HOME/pets/alien-codex-pet/pet.json"
+          if sh ./install-macos.sh; then exit 1; fi
+          sh ./install-macos.sh --replace
+          cmp alien-codex-pet/pet.json "$CODEX_HOME/pets/alien-codex-pet/pet.json"
+          test "$(find "$CODEX_HOME/pet-backups" -name pet.json | wc -l | tr -d ' ')" = 1
+      - name: Test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'alien pet test'
+          .\install-windows.ps1
+          .\install-windows.ps1
+          $target = Join-Path $env:CODEX_HOME 'pets/alien-codex-pet'
+          foreach ($file in @('pet.json', 'spritesheet.png')) {
+            if ((Get-FileHash "alien-codex-pet/$file").Hash -ne
+                (Get-FileHash (Join-Path $target $file)).Hash) { throw "Mismatch: $file" }
+          }
+          Set-Content -LiteralPath (Join-Path $target 'pet.json') -Value 'old version'
+          $refused = $false
+          try { .\install-windows.ps1 } catch { $refused = $true }
+          if (-not $refused) { throw 'Overwrite was not refused' }
+          .\install-windows.ps1 -Replace
+          if ((Get-FileHash 'alien-codex-pet/pet.json').Hash -ne
+              (Get-FileHash (Join-Path $target 'pet.json')).Hash) { throw 'Replacement failed' }
+          $backups = @(Get-ChildItem (Join-Path $env:CODEX_HOME 'pet-backups') -Filter pet.json -Recurse)
+          if ($backups.Count -ne 1) { throw 'Incorrect backup count' }
